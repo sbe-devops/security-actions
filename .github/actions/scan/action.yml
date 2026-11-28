@@ -52,3 +52,8 @@ runs:
         format: table
         version: v${{ inputs.trivy-version }}
         cache: ${{ inputs.cache }}
+        # NEVER in the workspace. The vendor default is <workspace>/.cache/trivy, which is
+        # inside any build context that is the repo root: a docker build after this step (docker-release's
+        # push build) would copy the DB in and differ from the tested image (mcp-gateway v0.1.0, the same
+        # failure sbom.json caused). runner.temp is outside every context, and actions/cache keys on it the same.
+        cache-dir: ${{ runner.temp }}/trivy-cache
