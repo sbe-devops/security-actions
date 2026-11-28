@@ -33,6 +33,18 @@ jobs:
           # scratch-based, no OS packages -> nothing for Trivy to flag.
           image-ref: gcr.io/distroless/static-debian12:nonroot
           severity: HIGH,CRITICAL
+      # The DB cache never lands in the workspace (a build context): mcp-gateway v0.1.0.
+      - name: the Trivy cache is outside the workspace
+        run: |
+          set -euo pipefail
+          if [ -e "$GITHUB_WORKSPACE/.cache/trivy" ]; then
+            echo "::error::the Trivy cache is in the workspace ($GITHUB_WORKSPACE/.cache/trivy)"
+            exit 1
+          fi
+          stray="$(git -C "$GITHUB_WORKSPACE" status --porcelain --untracked-files=all)"
+          [ -z "$stray" ] || { echo "::error::the scan left files in the workspace:"; echo "$stray"; exit 1; }
+          [ -d "$RUNNER_TEMP/trivy-cache" ] || { echo "::error::no Trivy cache at $RUNNER_TEMP/trivy-cache (the control: the cache moved, not vanished)"; exit 1; }
+          echo "✓ workspace clean; cache at $RUNNER_TEMP/trivy-cache"
 
   # A deliberately vulnerable image must FAIL. Inverted assertion: the job passes only if
   # the action actually rejected it.
