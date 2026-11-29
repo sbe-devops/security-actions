@@ -38,6 +38,7 @@ Scan and SBOM run against the local image before it is pushed. Sign and Attest r
 | `sign` | `.github/actions/sign` | Cosign keyless image signing via Sigstore/Fulcio | Post-push |
 | `attest` | `.github/actions/attest` | Cosign SBOM attestation attached to image digest | Post-push |
 | `workflow-lint` | `.github/actions/workflow-lint` | Gate: no `${{ }}` pasted into anything that runs (zizmor + actionlint + sinks they miss) | Every PR (required check) |
+| `skip-marker-check` | `.github/actions/skip-marker-check` | Gate: no CI-skip marker in a PR's title, body or commits (it would land in main's squash commit) | Every PR (required check) |
 
 ---
 
@@ -99,6 +100,42 @@ Output `sbom-file` contains the path to the generated SBOM and can be passed to 
 `image-ref` must include the digest. Requires `id-token: write`.
 
 ---
+
+### skip-marker-check
+
+**The gate: a PR can't land a CI-skip marker on the default branch.** A squash merge's commit
+message is the PR title plus " (#N)", then the PR body or the PR's commit messages (the repo's
+squash setting). GitHub runs **no** push or pull_request workflow on a head commit that carries
+one of its skip markers: the bracketed skip-ci, ci-skip, no-ci, skip-actions and actions-skip
+markers anywhere, or a `skip-checks: true` trailer. On 2026-11-29 tf-workflows' squash
+`3783cc4` (#17) ran no CI and no Release Drafter because its title quoted the marker it was
+about. On an infra repo, that silently skips an apply.
+
+```yaml
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]   # edited: a retitled PR is re-checked
+jobs:
+  skip-marker-check:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read        # to list the PR's commits
+    steps:
+      - uses: sbe-devops/security-actions/.github/actions/skip-marker-check@vX.Y.Z
+```
+
+- **Checked:** the title, the body and every commit message in the PR (the commits endpoint
+  returns at most 250). Matching is case-insensitive and anywhere on a line, which is wider than
+  GitHub's on purpose: a false alarm costs a title edit.
+- **Write it as "CI-skip marker"** in text that talks about the marker.
+- **Inputs:** `allow` (exactly `"true"` lets markers through, for a repo that means to skip CI
+  on main; anything else checks), `commits` (exactly `"false"` skips commit messages, for a repo
+  that squashes with title and body only), `token` (default `github.token`).
+- **Refused:** any event but `pull_request`/`pull_request_target`, and an empty title.
+- **Not covered:** a merge-commit or rebase merge that GitHub writes from text this check never
+  saw, and a title edited in the merge dialog at merge time.
 
 ### workflow-lint
 

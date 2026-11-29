@@ -1,0 +1,64 @@
+name: CI-skip marker check
+description: >-
+  Fails a pull request whose title, body or commit messages carry a GitHub CI-skip marker
+  (the bracketed skip-ci family, or a skip-checks trailer). A squash merge copies that text
+  into the default branch's commit, and GitHub then runs no workflow on it.
+
+inputs:
+  allow:
+    description: >-
+      Exactly "true" lets the markers through (a repo that means to skip CI on main). Any
+      other value, including empty, checks.
+    required: false
+    default: "false"
+  commits:
+    description: >-
+      Exactly "false" skips the PR's commit messages (a repo that squashes with title + body
+      only). Any other value checks them: GitHub's default squash body lists them.
+    required: false
+    default: "true"
+  token:
+    description: Token that can read the PR's commits (pull-requests read). The job's token by default.
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check the PR's title, body and commits
+      shell: bash
+      env:
+        ALLOW: ${{ inputs.allow }}
+        COMMITS: ${{ inputs.commits }}
+        GH_TOKEN: ${{ inputs.token }}
+        CHECK: ${{ github.action_path }}/check.py
+        EVENT_NAME: ${{ github.event_name }}
+        REPO: ${{ github.repository }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        PR_TITLE: ${{ github.event.pull_request.title }}
+        PR_BODY: ${{ github.event.pull_request.body }}
+      run: |
+        set -euo pipefail
+
+        if [ "$ALLOW" = "true" ]; then
+          echo "::notice title=skip-marker-check::allow: true, so CI-skip markers are permitted in this repo"
+          exit 0
+        fi
+        case "$EVENT_NAME" in
+          pull_request|pull_request_target) ;;
+          *) echo "::error title=skip-marker-check::runs on pull_request only (got '$EVENT_NAME')"; exit 1 ;;
+        esac
+        case "$PR_NUMBER" in ''|*[!0-9]*) echo "::error title=skip-marker-check::no PR number in the event"; exit 1 ;; esac
+
+        dir="$(mktemp -d "$RUNNER_TEMP/skip-marker.XXXXXX")"
+        printf '%s' "$PR_TITLE" > "$dir/title"
+        printf '%s' "$PR_BODY" > "$dir/body"
+
+        args=(--title "$dir/title" --body "$dir/body")
+        if [ "$COMMITS" != "false" ]; then
+          # The list endpoint returns at most 250 commits; a PR past that is checked on its first 250.
+          gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/commits" \
+            --jq '.[] | {sha: .sha, message: .commit.message}' | jq -s '.' > "$dir/commits.json"
+          args+=(--commits "$dir/commits.json")
+        fi
+        python3 "$CHECK" "${args[@]}"
