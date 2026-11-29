@@ -11,6 +11,8 @@ name: test
 on:
   pull_request:
     branches: [main]
+    # `edited` so a retitled PR is re-checked for a CI-skip marker before it can merge.
+    types: [opened, synchronize, reopened, edited]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -131,13 +133,34 @@ jobs:
           fetch-depth: 0
       - run: bash tests/input-injection.sh
 
+  # A CI-skip marker in a PR's title, body or commits lands in main's squash commit, and
+  # GitHub then runs nothing on it (tf-workflows 3783cc4, 2026-11-29). This PR is checked
+  # by the action itself, then the action's logic against its cases and mutants.
+  skip-marker-check:
+    name: CI-skip marker check (self, cases, mutants)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - name: This PR, by the action itself
+        uses: ./.github/actions/skip-marker-check
+      - name: The check against its cases
+        run: bash tests/skip-marker-check.sh
+      - name: Each part of the check is load-bearing (mutants)
+        run: bash tests/mutate-skip-marker-check.sh
+
   # The one check a ruleset requires: it survives jobs being added or renamed, and with
   # `always()` it reports even when a job it needs fails. Every needed job must SUCCEED (none
   # here is conditional, so a skip is a fault, not a pass).
   gate:
     name: gate
     if: always()
-    needs: [scan-pass, scan-reject, scan-report-only, workflow-lint, input-injection]
+    needs: [scan-pass, scan-reject, scan-report-only, workflow-lint, input-injection, skip-marker-check]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:

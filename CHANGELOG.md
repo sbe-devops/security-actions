@@ -11,6 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`skip-marker-check`: a PR can't land a CI-skip marker on the default branch** (ORCA,
+  2026-11-29, after VERIFY found tf-workflows' squash `3783cc4` ran no workflow).
+  - **What it checks:** the PR title, body and commit messages, all of which a squash merge
+    can copy into main's commit, for GitHub's five bracketed markers (case-insensitive) and a
+    `skip-checks: true` trailer.
+  - **Opt-outs:** `allow: "true"` (exactly) and `commits: "false"` (exactly).
+  - **Refused:** a non-PR event, and an empty title.
+  - **Tests:** 31 cases (`tests/skip-marker-check.sh`, including the action's own step against a
+    stub gh) and 7 mutants, plus this repo's CI checking its own PRs with it.
 - **`workflow-lint`: the gate that no `${{ }}` expression is pasted into anything that runs,**
   whoever controls it (ORCA ruling 2026-11-14, after GITOPS's zizmor/actionlint evaluation,
   corp `dc42e3a`).
