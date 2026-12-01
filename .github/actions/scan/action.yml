@@ -73,6 +73,9 @@ runs:
           echo "::error title=trivyignore::the workspace holds an unchecked Trivy ignore file, which Trivy would apply by default: $(echo $found). Use the scan action's trivyignore input (a file NOT named .trivyignore*), which is checked."
           exit 1
         fi
+        # The second lock's file: EMPTY, not missing. An explicitly set TRIVY_IGNOREFILE that doesn't exist is
+        # fatal to Trivy (exit 1 before scanning); an empty one is a valid ignore file with no entries.
+        : > "$RUNNER_TEMP/scan-no-ignores"
 
     - name: Check artifact-origin
       shell: bash
@@ -88,7 +91,7 @@ runs:
       if: inputs.trivyignore != '' && inputs.artifact-origin == 'built'
       uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
       env:
-        TRIVY_IGNOREFILE: ${{ runner.temp }}/no-trivyignore-${{ github.run_id }}
+        TRIVY_IGNOREFILE: ${{ runner.temp }}/scan-no-ignores
       with:
         scan-type: image
         image-ref: ${{ inputs.image-ref }}
@@ -122,11 +125,11 @@ runs:
 
     - name: Scan image
       uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-      # The second lock: with no input, Trivy's ignore file is a path that does not exist (Trivy then applies
-      # no ignores), never its default ./.trivyignore. With the input, trivy-action exports TRIVY_IGNOREFILE
-      # as the checked YAML file, which overrides this.
+      # The second lock: with no input, Trivy's ignore file is an EMPTY file in runner.temp (no ignores), never
+      # its default ./.trivyignore. With the input, trivy-action exports TRIVY_IGNOREFILE as the checked YAML
+      # file, which overrides this.
       env:
-        TRIVY_IGNOREFILE: ${{ runner.temp }}/no-trivyignore-${{ github.run_id }}
+        TRIVY_IGNOREFILE: ${{ runner.temp }}/scan-no-ignores
       with:
         scan-type: image
         image-ref: ${{ inputs.image-ref }}

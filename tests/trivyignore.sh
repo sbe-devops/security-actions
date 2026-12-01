@@ -123,8 +123,10 @@ for s in a["runs"]["steps"]:
 else: sys.exit("no refusal step")' "$act"; }
 REFUSE="$(step)" || { bad "the refusal step exists" "not found in $act"; REFUSE="exit 0"; }
 ws() { rm -rf "$tmp/ws"; mkdir -p "$tmp/ws/.git" "$tmp/ws/sub"; for f in "$@"; do printf 'CVE-2026-00001\n' > "$tmp/ws/$f"; done
-  GITHUB_WORKSPACE="$tmp/ws" bash -c "$REFUSE" > "$tmp/out" 2>&1; rc=$?; }
+  rm -rf "$tmp/rt"; mkdir -p "$tmp/rt"
+  GITHUB_WORKSPACE="$tmp/ws" RUNNER_TEMP="$tmp/rt" bash -c "$REFUSE" > "$tmp/out" 2>&1; rc=$?; }
 ws; accept "a clean workspace passes"
+if [ -f "$tmp/rt/scan-no-ignores" ] && [ ! -s "$tmp/rt/scan-no-ignores" ]; then ok "...and leaves the EMPTY ignore file the scan pins (a missing one is fatal to Trivy)"; else bad "the empty ignore file" "not created, or not empty"; fi
 ws .trivyignore; refuse "a plain .trivyignore at the root" "unchecked Trivy ignore file"
 ws sub/.trivyignore.yaml; refuse "a .trivyignore.yaml in a subdirectory" "sub/.trivyignore.yaml"
 ws .git/.trivyignore; accept "inside .git/ is not the workspace's"
