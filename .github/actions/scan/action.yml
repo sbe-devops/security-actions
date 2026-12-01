@@ -37,10 +37,30 @@ inputs:
     description: Cache the Trivy vulnerability DB between runs.
     required: false
     default: "true"
+  trivyignore:
+    description: >-
+      Optional: a path (relative to the workspace) to a Trivy YAML ignore file. Each entry must be exactly
+      {id, statement, expired_at}: an exact CVE/GHSA id, a reason, and a date at most 90 days out. Anything
+      else is refused before Trivy runs, and Trivy stops applying an entry once its expired_at has passed.
+      For a CVE with NO fixed release only: a fixed one is rolled forward, never ignored.
+    required: false
+    default: ""
 
 runs:
   using: composite
   steps:
+    # A suppression is a decision with a reason and an end date: refuse any other shape BEFORE Trivy reads it.
+    - name: Check the ignore file (exact ids, a reason, an expiry)
+      if: inputs.trivyignore != ''
+      shell: bash
+      env:
+        IGNORE_FILE: ${{ inputs.trivyignore }}
+        CHECK: ${{ github.action_path }}/check_ignore.py
+      run: |
+        set -euo pipefail
+        python3 -c 'import yaml' 2>/dev/null || { echo "::error::scan's ignore check needs PyYAML in the runner's python3"; exit 1; }
+        python3 "$CHECK" "$IGNORE_FILE"
+
     - name: Scan image
       uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
       with:
@@ -52,6 +72,8 @@ runs:
         format: table
         version: v${{ inputs.trivy-version }}
         cache: ${{ inputs.cache }}
+        # One YAML file: trivy-action sets TRIVY_IGNOREFILE to it as-is (never concatenated), so expired_at holds.
+        trivyignores: ${{ inputs.trivyignore }}
         # NEVER in the workspace. The vendor default is <workspace>/.cache/trivy, which is
         # inside any build context that is the repo root: a docker build after this step (docker-release's
         # push build) would copy the DB in and differ from the tested image (mcp-gateway v0.1.0, the same

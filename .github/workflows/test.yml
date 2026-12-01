@@ -95,6 +95,87 @@ jobs:
           ignore-unfixed: "false"
           exit-code: "0"
 
+  # The ignore file, live: Trivy's YAML ignore reaches Trivy through this action (trivy-action sets
+  # TRIVY_IGNOREFILE to the one YAML file), so a file listing EVERY HIGH/CRITICAL of the vulnerable fixture
+  # makes the scan pass; and it is per-ID, not a blanket pass: the same file minus ONE id still fails.
+  # The check that runs before Trivy (shape, reason, expiry) is proven offline: tests/trivyignore.sh.
+  scan-ignore:
+    name: scan (trivyignore, live)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - name: The fixture's HIGH/CRITICAL ids (report only, JSON)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ghcr.io/aquasecurity/trivy-test-images:alpine-310
+          severity: HIGH,CRITICAL
+          ignore-unfixed: "false"
+          exit-code: "0"
+          format: json
+          output: ${{ runner.temp }}/findings.json
+          version: v0.70.0
+          cache-dir: ${{ runner.temp }}/trivy-cache
+      - name: Write the ignore file (all ids) and the control (all but one)
+        env:
+          FINDINGS: ${{ runner.temp }}/findings.json
+        run: |
+          set -euo pipefail
+          python3 - "$FINDINGS" <<'PY'
+          import datetime, json, re, sys
+          r = json.load(open(sys.argv[1]))
+          ids = sorted({v["VulnerabilityID"] for res in r.get("Results") or [] for v in res.get("Vulnerabilities") or []})
+          assert len(ids) >= 2, f"the fixture must have at least 2 HIGH/CRITICAL ids, got {ids}"
+          odd = [i for i in ids if not re.fullmatch(r"CVE-[0-9]{4}-[0-9]{4,}|GHSA(-[23456789cfghjmpqrvwx]{4}){3}", i)]
+          assert not odd, f"ids the check would refuse: {odd}"
+          exp = (datetime.datetime.now(datetime.timezone.utc).date() + datetime.timedelta(days=30)).isoformat()
+          def write(path, keep):
+              with open(path, "w") as f:
+                  f.write("vulnerabilities:\n")
+                  for i in keep:
+                      f.write(f"  - id: {i}\n    statement: CI fixture (alpine-310), not a real suppression\n    expired_at: {exp}\n")
+          write("ci-ignore-all.yaml", ids)
+          write("ci-ignore-but-one.yaml", ids[1:])
+          print(f"{len(ids)} ids; the control leaves out {ids[0]}")
+          PY
+      - name: Every id ignored → the scan passes
+        uses: ./.github/actions/scan
+        with:
+          image-ref: ghcr.io/aquasecurity/trivy-test-images:alpine-310
+          severity: HIGH,CRITICAL
+          ignore-unfixed: "false"
+          trivyignore: ci-ignore-all.yaml
+      - name: All but one ignored → the scan still fails
+        id: control
+        continue-on-error: true
+        uses: ./.github/actions/scan
+        with:
+          image-ref: ghcr.io/aquasecurity/trivy-test-images:alpine-310
+          severity: HIGH,CRITICAL
+          ignore-unfixed: "false"
+          trivyignore: ci-ignore-but-one.yaml
+      - name: Assert the control failed
+        env:
+          OUTCOME: ${{ steps.control.outcome }}
+        run: |
+          set -euo pipefail
+          [ "$OUTCOME" = "failure" ] || { echo "::error::the scan passed with one HIGH/CRITICAL id NOT ignored: the ignore is a blanket pass"; exit 1; }
+          echo "✓ per-id: leaving one id out fails the scan"
+
+  # The ignore-file check, offline: every shape it must refuse, and a mutant per rule.
+  trivyignore-check:
+    name: trivyignore check (cases, mutants)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - run: bash tests/trivyignore.sh --mutants
+
   # 🔴 THE GATE, dogfooded: no ${{ }} pasted into anything that runs (ORCA ruling 2026-11-14).
   # This repo is linted by its own action; then the action's logic is proven on 26 fixtures
   # (each a git repo root) and 14 mutants. Replaces the earlier tests/no-expr-in-run.py.
@@ -160,7 +241,7 @@ jobs:
   gate:
     name: gate
     if: always()
-    needs: [scan-pass, scan-reject, scan-report-only, workflow-lint, input-injection, skip-marker-check]
+    needs: [scan-pass, scan-reject, scan-report-only, scan-ignore, trivyignore-check, workflow-lint, input-injection, skip-marker-check]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:

@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`scan`: a `trivyignore` input, which suppresses a CVE with no fixed release by ID, with a reason and an expiry** (a fleet capability, ORCA 2026-12-01; first used for external-dns's CVE-2026-78661).
+  - **The format:** only Trivy's YAML ignore format, each entry exactly `{id, statement, expired_at}`.
+  - **The id:** an exact CVE or GHSA, never a pattern.
+  - **The expiry:** a date, not in the past, at most 90 days out.
+  - **Refused before Trivy runs** (`check_ignore.py`): any other key, a duplicate key or id, a blank statement, the plain `.trivyignore` format, a symlink, a path leaving the workspace.
+  - **Trivy stops applying** an entry once it's expired (trivy-action passes the one YAML file as `TRIVY_IGNOREFILE`, never concatenated).
+  - **Tests:** `tests/trivyignore.sh` (20 cases + 8 mutants), and `scan-ignore`, a live job on the vulnerable fixture: every id ignored passes, while all-but-one still fails.
 - **`skip-marker-check`: a PR can't land a CI-skip marker on the default branch** (ORCA,
   2026-11-29, after VERIFY found tf-workflows' squash `3783cc4` ran no workflow).
   - **What it checks:** the PR title, body and commit messages, all of which a squash merge
