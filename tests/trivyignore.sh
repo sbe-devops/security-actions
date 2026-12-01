@@ -119,7 +119,7 @@ echo "── the workspace refusal (the action's own step): an unchecked .trivyi
 step() { python3 -c 'import sys,yaml
 a=yaml.safe_load(open(sys.argv[1]))
 for s in a["runs"]["steps"]:
-    if s.get("name")=="Refuse an unchecked .trivyignore in the workspace": print(s["run"]); break
+    if s.get("name")=="Refuse files Trivy would load unchecked from the workspace": print(s["run"]); break
 else: sys.exit("no refusal step")' "$act"; }
 REFUSE="$(step)" || { bad "the refusal step exists" "not found in $act"; REFUSE="exit 0"; }
 ws() { rm -rf "$tmp/ws"; mkdir -p "$tmp/ws/.git" "$tmp/ws/sub"; for f in "$@"; do printf 'CVE-2026-00001\n' > "$tmp/ws/$f"; done
@@ -127,8 +127,15 @@ ws() { rm -rf "$tmp/ws"; mkdir -p "$tmp/ws/.git" "$tmp/ws/sub"; for f in "$@"; d
   GITHUB_WORKSPACE="$tmp/ws" RUNNER_TEMP="$tmp/rt" bash -c "$REFUSE" > "$tmp/out" 2>&1; rc=$?; }
 ws; accept "a clean workspace passes"
 if [ -f "$tmp/rt/scan-no-ignores" ] && [ ! -s "$tmp/rt/scan-no-ignores" ]; then ok "...and leaves the EMPTY ignore file the scan pins (a missing one is fatal to Trivy)"; else bad "the empty ignore file" "not created, or not empty"; fi
-ws .trivyignore; refuse "a plain .trivyignore at the root" "unchecked Trivy ignore file"
+ws .trivyignore; refuse "a plain .trivyignore at the root" "a file Trivy would load by default"
 ws sub/.trivyignore.yaml; refuse "a .trivyignore.yaml in a subdirectory" "sub/.trivyignore.yaml"
+ws .TrivyIgnore; refuse "a .TrivyIgnore (case-insensitive, PROOF)" ".TrivyIgnore"
+ws trivy.yaml; refuse "a trivy.yaml at the root (Trivy's default --config)" "trivy.yaml"
+ws Trivy.YML; refuse "a Trivy.YML at the root" "Trivy.YML"
+ws .trivy.yaml; refuse "a .trivy.yaml at the root" ".trivy.yaml"
+ws trivy-secret.yaml; refuse "a trivy-secret.yaml at the root (Trivy's default --secret-config)" "trivy-secret.yaml"
+ws sub/trivy.yaml; accept "a trivy.yaml in a SUBDIRECTORY (not loaded: Trivy reads its working directory)"
+if [ -f "$tmp/rt/scan-no-config.yaml" ] && [ -f "$tmp/rt/scan-no-secret-config.yaml" ]; then ok "...and the pinned config + secret-config files exist"; else bad "pinned config files" "missing"; fi
 ws .git/.trivyignore; accept "inside .git/ is not the workspace's"
 ws trivyignore.yaml; accept "the input's own name (trivyignore.yaml, no leading dot) is fine"
 

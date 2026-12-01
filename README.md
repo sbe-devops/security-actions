@@ -73,7 +73,7 @@ vulnerabilities:
     expired_at: 2026-12-31        # a date, not past, at most 90 days out
 ```
 
-**`artifact-origin`** (set by the library workflow, never the PR): `built` (default) refuses an entry whose CVE has a **fixed version in the image** (a pre-pass scan reads it): an image we build rolls forward. `third_party` (image-mirror) may name one, when no upstream **release** ships the fix yet, and says so in `statement`. **An unchecked `.trivyignore*` anywhere in the workspace is refused** (Trivy would apply `./.trivyignore` by default), and `TRIVY_IGNOREFILE` is pinned to an empty file when there's no input.
+**`artifact-origin`** (set by the library workflow, never the PR): `built` (default) refuses an entry whose CVE has a **fixed version in the image** (a pre-pass scan reads it): an image we build rolls forward. `third_party` (image-mirror) may name one, when no upstream **release** ships the fix yet, and says so in `statement`. **Nothing in the workspace configures the scan.** Trivy loads three files from its working directory by default: `.trivyignore`, `trivy.yaml` (any flag: scanners, skip-dirs, ignore-policy…) and `trivy-secret.yaml`. The action refuses any `.trivyignore*` anywhere and any `trivy.y(a)ml` / `.trivy.y(a)ml` / `trivy-secret.y(a)ml` at the root, case-insensitively. It also pins `TRIVY_IGNOREFILE`, `TRIVY_CONFIG` and `TRIVY_SECRET_CONFIG` to empty files, `TRIVY_SCANNERS` to `vuln,secret`, and `TRIVY_IGNORE_POLICY` / `TRIVY_SKIP_DIRS` / `TRIVY_SKIP_FILES` to empty, overriding a calling job's env too.
 
 No other keys, no duplicates. **Trivy stops applying an entry once `expired_at` has passed**, so a lapsed
 suppression fails the scan again by itself, and this action also refuses an already-expired entry outright,

@@ -64,18 +64,27 @@ runs:
     # before this, a PR that added a plain .trivyignore (ids only: no reason, no expiry, and they silence
     # secrets too) quietly passed the required scan for every caller (PROOF on #13). Two locks: this refusal,
     # and the scan step's TRIVY_IGNOREFILE pinned below. The only way to suppress is the checked input.
-    - name: Refuse an unchecked .trivyignore in the workspace
+    - name: Refuse files Trivy would load unchecked from the workspace
       shell: bash
       run: |
         set -euo pipefail
-        found="$(find "$GITHUB_WORKSPACE" -name '.trivyignore*' -not -path '*/.git/*' 2>/dev/null | sed "s|^$GITHUB_WORKSPACE/||" | sort)"
+        # Trivy v0.70.0 reads three files from its working directory (the workspace) BY DEFAULT (pkg/flag):
+        #   .trivyignore       (--ignorefile)    ids it ignores, vulns AND secrets
+        #   trivy.yaml         (--config)        ANY flag: scanners, ignore-policy, skip-dirs, skip-files…
+        #   trivy-secret.yaml  (--secret-config) secret rules, incl. allow-lists
+        # A PR adding one would quietly weaken the required scan (PROOF on #13). Lock 1: refuse them
+        # (case-insensitively; .trivyignore* anywhere). Lock 2: the scan pins all three to empty files below.
+        found="$( { find "$GITHUB_WORKSPACE" -iname '.trivyignore*' -not -path '*/.git/*'
+                    find "$GITHUB_WORKSPACE" -maxdepth 1 \( -iname 'trivy.yaml' -o -iname 'trivy.yml' -o -iname '.trivy.yaml' -o -iname '.trivy.yml' -o -iname 'trivy-secret.yaml' -o -iname 'trivy-secret.yml' \)
+                  } 2>/dev/null | sed "s|^$GITHUB_WORKSPACE/||" | sort -u)"
         if [ -n "$found" ]; then
-          echo "::error title=trivyignore::the workspace holds an unchecked Trivy ignore file, which Trivy would apply by default: $(echo $found). Use the scan action's trivyignore input (a file NOT named .trivyignore*), which is checked."
+          echo "::error title=trivy config::the workspace holds a file Trivy would load by default, unchecked: $(echo $found). Suppress only through the scan action's trivyignore input (a file NOT named .trivyignore*), which is checked."
           exit 1
         fi
-        # The second lock's file: EMPTY, not missing. An explicitly set TRIVY_IGNOREFILE that doesn't exist is
-        # fatal to Trivy (exit 1 before scanning); an empty one is a valid ignore file with no entries.
+        # Lock 2's files: EMPTY, not missing (an explicitly set but missing file is fatal to Trivy).
         : > "$RUNNER_TEMP/scan-no-ignores"
+        printf '# pinned empty by security-actions scan: no workspace config\n' > "$RUNNER_TEMP/scan-no-config.yaml"
+        printf '# pinned empty by security-actions scan: default secret rules only\n' > "$RUNNER_TEMP/scan-no-secret-config.yaml"
 
     - name: Check artifact-origin
       shell: bash
@@ -92,6 +101,13 @@ runs:
       uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
       env:
         TRIVY_IGNOREFILE: ${{ runner.temp }}/scan-no-ignores
+        # Lock 2: nothing in the workspace, and nothing a calling job sets in its env, configures this scan.
+        TRIVY_CONFIG: ${{ runner.temp }}/scan-no-config.yaml
+        TRIVY_SECRET_CONFIG: ${{ runner.temp }}/scan-no-secret-config.yaml
+        TRIVY_SCANNERS: vuln,secret
+        TRIVY_IGNORE_POLICY: ""
+        TRIVY_SKIP_DIRS: ""
+        TRIVY_SKIP_FILES: ""
       with:
         scan-type: image
         image-ref: ${{ inputs.image-ref }}
@@ -130,6 +146,13 @@ runs:
       # file, which overrides this.
       env:
         TRIVY_IGNOREFILE: ${{ runner.temp }}/scan-no-ignores
+        # Lock 2: nothing in the workspace, and nothing a calling job sets in its env, configures this scan.
+        TRIVY_CONFIG: ${{ runner.temp }}/scan-no-config.yaml
+        TRIVY_SECRET_CONFIG: ${{ runner.temp }}/scan-no-secret-config.yaml
+        TRIVY_SCANNERS: vuln,secret
+        TRIVY_IGNORE_POLICY: ""
+        TRIVY_SKIP_DIRS: ""
+        TRIVY_SKIP_FILES: ""
       with:
         scan-type: image
         image-ref: ${{ inputs.image-ref }}

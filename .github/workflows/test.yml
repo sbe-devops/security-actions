@@ -181,18 +181,52 @@ jobs:
           image-ref: ghcr.io/aquasecurity/trivy-test-images:alpine-310
           severity: HIGH,CRITICAL
           ignore-unfixed: "false"
+      - name: Remove the planted .trivyignore; plant a trivy.yaml that would empty the scan (scanners [secret])
+        run: |
+          rm -f .trivyignore
+          printf 'scan:\n  scanners:\n    - secret\n' > trivy.yaml
+      - name: A planted trivy.yaml → refused
+        id: plantedcfg
+        continue-on-error: true
+        uses: ./.github/actions/scan
+        with:
+          image-ref: ghcr.io/aquasecurity/trivy-test-images:alpine-310
+          severity: HIGH,CRITICAL
+          ignore-unfixed: "false"
+      # Lock 2 on its own: no file in the workspace for lock 1 to see, but the hostile settings a CALLING job could
+      # put in its env (a config outside the workspace, secret-only scanners, skip everything). The action's own
+      # step env must win, so the vulnerable fixture still FAILS.
+      - name: Remove the trivy.yaml; write a hostile config OUTSIDE the workspace
+        run: |
+          rm -f trivy.yaml
+          printf 'scan:\n  scanners:\n    - secret\n' > "$RUNNER_TEMP/hostile-trivy.yaml"
+      - name: Hostile caller env (TRIVY_CONFIG, TRIVY_SCANNERS, TRIVY_SKIP_DIRS) → still scans, still fails
+        id: hostileenv
+        continue-on-error: true
+        uses: ./.github/actions/scan
+        env:
+          TRIVY_CONFIG: ${{ runner.temp }}/hostile-trivy.yaml
+          TRIVY_SCANNERS: secret
+          TRIVY_SKIP_DIRS: /
+        with:
+          image-ref: ghcr.io/aquasecurity/trivy-test-images:alpine-310
+          severity: HIGH,CRITICAL
+          ignore-unfixed: "false"
       - name: Assert every control failed
         env:
           CONTROL: ${{ steps.control.outcome }}
           BUILT: ${{ steps.built.outcome }}
           PLANTED: ${{ steps.planted.outcome }}
+          PLANTEDCFG: ${{ steps.plantedcfg.outcome }}
+          HOSTILE: ${{ steps.hostileenv.outcome }}
         run: |
           set -euo pipefail
-          rm -f .trivyignore
           [ "$CONTROL" = "failure" ] || { echo "::error::the scan passed with one HIGH/CRITICAL id NOT ignored: the ignore is a blanket pass"; exit 1; }
           [ "$BUILT" = "failure" ] || { echo "::error::a BUILT image ignored CVEs that have fixed versions"; exit 1; }
           [ "$PLANTED" = "failure" ] || { echo "::error::a planted .trivyignore silenced the scan with no input"; exit 1; }
-          echo "✓ per-id · built can't ignore a fixed CVE · a planted .trivyignore is refused"
+          [ "$PLANTEDCFG" = "failure" ] || { echo "::error::a planted trivy.yaml emptied the scan"; exit 1; }
+          [ "$HOSTILE" = "failure" ] || { echo "::error::a calling job's TRIVY_* env emptied the scan"; exit 1; }
+          echo "✓ per-id · built can't ignore a fixed CVE · a planted .trivyignore / trivy.yaml is refused · a caller's TRIVY_* env can't empty it"
 
   # The ignore-file check, offline: every shape it must refuse, and a mutant per rule.
   trivyignore-check:
