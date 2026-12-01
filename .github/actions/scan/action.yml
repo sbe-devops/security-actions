@@ -37,9 +37,19 @@ inputs:
     description: Cache the Trivy vulnerability DB between runs.
     required: false
     default: "true"
+  artifact-origin:
+    description: >-
+      Who builds the scanned image, SET BY THE LIBRARY WORKFLOW, never by the PR: `built` (the default, the
+      strict side: an image we build, so a CVE with a fixed version is rolled forward, and a trivyignore entry
+      for one is refused) or `third_party` (an image we mirror and can't rebuild: an entry may name a CVE whose
+      fix no upstream RELEASE ships yet; its statement says so, and its 90-day expiry still applies). Any other
+      value is refused.
+    required: false
+    default: built
   trivyignore:
     description: >-
-      Optional: a path (relative to the workspace) to a Trivy YAML ignore file. Each entry must be exactly
+      Optional: a path (relative to the workspace) to a Trivy YAML ignore file, NOT named .trivyignore* (any
+      such file in the workspace is refused: Trivy would apply it by default, unchecked). Each entry must be exactly
       {id, statement, expired_at}: an exact CVE/GHSA id, a reason, and a date at most 90 days out. Anything
       else is refused before Trivy runs, and Trivy stops applying an entry once its expired_at has passed.
       For a CVE with NO fixed release only: a fixed one is rolled forward, never ignored.
@@ -49,20 +59,74 @@ inputs:
 runs:
   using: composite
   steps:
+    # 🔴 Trivy reads a DEFAULT ignore file, ./.trivyignore, when TRIVY_IGNOREFILE is unset (trivy v0.70.0
+    # pkg/result/filter.go), and trivy-action sets TRIVY_IGNOREFILE only when `trivyignores` is given. So,
+    # before this, a PR that added a plain .trivyignore (ids only: no reason, no expiry, and they silence
+    # secrets too) quietly passed the required scan for every caller (PROOF on #13). Two locks: this refusal,
+    # and the scan step's TRIVY_IGNOREFILE pinned below. The only way to suppress is the checked input.
+    - name: Refuse an unchecked .trivyignore in the workspace
+      shell: bash
+      run: |
+        set -euo pipefail
+        found="$(find "$GITHUB_WORKSPACE" -name '.trivyignore*' -not -path '*/.git/*' 2>/dev/null | sed "s|^$GITHUB_WORKSPACE/||" | sort)"
+        if [ -n "$found" ]; then
+          echo "::error title=trivyignore::the workspace holds an unchecked Trivy ignore file, which Trivy would apply by default: $(echo $found). Use the scan action's trivyignore input (a file NOT named .trivyignore*), which is checked."
+          exit 1
+        fi
+
+    - name: Check artifact-origin
+      shell: bash
+      env:
+        ORIGIN: ${{ inputs.artifact-origin }}
+      run: |
+        set -euo pipefail
+        case "$ORIGIN" in built|third_party) ;; *) echo "::error::artifact-origin '$ORIGIN' is not built or third_party"; exit 1 ;; esac
+
+    # For an image WE build, an ignore entry may not name a CVE that has a fixed version in it: we roll forward
+    # (ORCA 2026-12-01). So read the image once with NO ignores, every severity, unfixed included, as JSON.
+    - name: What has a fix in this image (built images, with an ignore file only)
+      if: inputs.trivyignore != '' && inputs.artifact-origin == 'built'
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      env:
+        TRIVY_IGNOREFILE: ${{ runner.temp }}/no-trivyignore-${{ github.run_id }}
+      with:
+        scan-type: image
+        image-ref: ${{ inputs.image-ref }}
+        severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+        ignore-unfixed: "false"
+        exit-code: "0"
+        format: json
+        output: ${{ runner.temp }}/scan-prepass.json
+        version: v${{ inputs.trivy-version }}
+        cache: ${{ inputs.cache }}
+        cache-dir: ${{ runner.temp }}/trivy-cache
+
     # A suppression is a decision with a reason and an end date: refuse any other shape BEFORE Trivy reads it.
-    - name: Check the ignore file (exact ids, a reason, an expiry)
+    - name: Check the ignore file (exact ids, a reason, an expiry; built images, no fixed CVE)
       if: inputs.trivyignore != ''
       shell: bash
       env:
         IGNORE_FILE: ${{ inputs.trivyignore }}
         CHECK: ${{ github.action_path }}/check_ignore.py
+        ORIGIN: ${{ inputs.artifact-origin }}
+        PREPASS: ${{ runner.temp }}/scan-prepass.json
       run: |
         set -euo pipefail
         python3 -c 'import yaml' 2>/dev/null || { echo "::error::scan's ignore check needs PyYAML in the runner's python3"; exit 1; }
-        python3 "$CHECK" "$IGNORE_FILE"
+        if [ "$ORIGIN" = built ]; then
+          [ -s "$PREPASS" ] || { echo "::error::no pre-pass scan result for a built image: refusing to check the ignore file without it"; exit 1; }
+          python3 "$CHECK" "$IGNORE_FILE" --fixed-from "$PREPASS"
+        else
+          python3 "$CHECK" "$IGNORE_FILE"
+        fi
 
     - name: Scan image
       uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      # The second lock: with no input, Trivy's ignore file is a path that does not exist (Trivy then applies
+      # no ignores), never its default ./.trivyignore. With the input, trivy-action exports TRIVY_IGNOREFILE
+      # as the checked YAML file, which overrides this.
+      env:
+        TRIVY_IGNOREFILE: ${{ runner.temp }}/no-trivyignore-${{ github.run_id }}
       with:
         scan-type: image
         image-ref: ${{ inputs.image-ref }}

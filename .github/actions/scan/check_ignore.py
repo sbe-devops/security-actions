@@ -17,6 +17,7 @@ silently inert. Exit 1 with one ::error per problem; 0 when the file is acceptab
 """
 import argparse
 import datetime
+import json
 import os
 import re
 import sys
@@ -49,6 +50,8 @@ def main():
     ap.add_argument("path")
     ap.add_argument("--today")
     ap.add_argument("--max-days", type=int, default=90)
+    ap.add_argument("--fixed-from", help="a Trivy JSON result of THIS image with no ignores applied: an entry whose "
+                    "id has a FixedVersion there is refused (an image WE build rolls forward, never ignores a fix)")
     a = ap.parse_args()
     errors = []
 
@@ -108,6 +111,21 @@ def main():
             err(f"{where}: {vid} expired on {exp}: the suppression has lapsed. Roll the image forward, or re-decide and re-date it")
         elif (exp - today).days > a.max_days:
             err(f"{where}: {vid} expires {exp}, more than {a.max_days} days out: a suppression is short by design")
+    if a.fixed_from and not errors:
+        try:
+            res = json.load(open(a.fixed_from, encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            err(f"{a.fixed_from}: unreadable scan result: {e}")
+            return 1
+        fixed = {}
+        for r in res.get("Results") or []:
+            for v in r.get("Vulnerabilities") or []:
+                if v.get("FixedVersion"):
+                    fixed.setdefault(v.get("VulnerabilityID"), f"{v.get('PkgName')} {v.get('FixedVersion')}")
+        for i, e in enumerate(vulns):
+            if e["id"] in fixed:
+                err(f"{p}: vulnerabilities[{i}]: {e['id']} has a FIXED version in this image ({fixed[e['id']]}): an image we "
+                    f"build rolls forward to it, it never ignores a fixed CVE (artifact-origin: built)")
     if errors:
         return 1
     print(f"trivyignore: {len(vulns)} suppression(s), each exact, reasoned and dated (latest expiry "

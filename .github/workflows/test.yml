@@ -141,12 +141,14 @@ jobs:
           write("ci-ignore-but-one.yaml", ids[1:])
           print(f"{len(ids)} ids; the control leaves out {ids[0]}")
           PY
-      - name: Every id ignored → the scan passes
+      # The fixture is a THIRD-PARTY image (Trivy's own), and its ids have fixed versions, so: third_party.
+      - name: Every id ignored (third_party) → the scan passes
         uses: ./.github/actions/scan
         with:
           image-ref: ghcr.io/aquasecurity/trivy-test-images:alpine-310
           severity: HIGH,CRITICAL
           ignore-unfixed: "false"
+          artifact-origin: third_party
           trivyignore: ci-ignore-all.yaml
       - name: All but one ignored → the scan still fails
         id: control
@@ -156,14 +158,41 @@ jobs:
           image-ref: ghcr.io/aquasecurity/trivy-test-images:alpine-310
           severity: HIGH,CRITICAL
           ignore-unfixed: "false"
+          artifact-origin: third_party
           trivyignore: ci-ignore-but-one.yaml
-      - name: Assert the control failed
+      # The same file for an image WE build: those ids have fixes, so the pre-pass refuses it (roll forward).
+      - name: The same file as a BUILT image → refused
+        id: built
+        continue-on-error: true
+        uses: ./.github/actions/scan
+        with:
+          image-ref: ghcr.io/aquasecurity/trivy-test-images:alpine-310
+          severity: HIGH,CRITICAL
+          ignore-unfixed: "false"
+          trivyignore: ci-ignore-all.yaml
+      # PROOF's 🔴 on #13: a plain .trivyignore in the workspace, NO input. Trivy would apply it by default.
+      - name: Plant an unchecked .trivyignore (every id, plain format)
+        run: python3 -c 'import yaml; print("\n".join(e["id"] for e in yaml.safe_load(open("ci-ignore-all.yaml"))["vulnerabilities"]))' > .trivyignore
+      - name: A planted .trivyignore with no input → refused
+        id: planted
+        continue-on-error: true
+        uses: ./.github/actions/scan
+        with:
+          image-ref: ghcr.io/aquasecurity/trivy-test-images:alpine-310
+          severity: HIGH,CRITICAL
+          ignore-unfixed: "false"
+      - name: Assert every control failed
         env:
-          OUTCOME: ${{ steps.control.outcome }}
+          CONTROL: ${{ steps.control.outcome }}
+          BUILT: ${{ steps.built.outcome }}
+          PLANTED: ${{ steps.planted.outcome }}
         run: |
           set -euo pipefail
-          [ "$OUTCOME" = "failure" ] || { echo "::error::the scan passed with one HIGH/CRITICAL id NOT ignored: the ignore is a blanket pass"; exit 1; }
-          echo "✓ per-id: leaving one id out fails the scan"
+          rm -f .trivyignore
+          [ "$CONTROL" = "failure" ] || { echo "::error::the scan passed with one HIGH/CRITICAL id NOT ignored: the ignore is a blanket pass"; exit 1; }
+          [ "$BUILT" = "failure" ] || { echo "::error::a BUILT image ignored CVEs that have fixed versions"; exit 1; }
+          [ "$PLANTED" = "failure" ] || { echo "::error::a planted .trivyignore silenced the scan with no input"; exit 1; }
+          echo "✓ per-id · built can't ignore a fixed CVE · a planted .trivyignore is refused"
 
   # The ignore-file check, offline: every shape it must refuse, and a mutant per rule.
   trivyignore-check:

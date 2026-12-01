@@ -17,7 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **The expiry:** a date, not in the past, at most 90 days out.
   - **Refused before Trivy runs** (`check_ignore.py`): any other key, a duplicate key or id, a blank statement, the plain `.trivyignore` format, a symlink, a path leaving the workspace.
   - **Trivy stops applying** an entry once it's expired (trivy-action passes the one YAML file as `TRIVY_IGNOREFILE`, never concatenated).
-  - **Tests:** `tests/trivyignore.sh` (20 cases + 8 mutants), and `scan-ignore`, a live job on the vulnerable fixture: every id ignored passes, while all-but-one still fails.
+  - **`artifact-origin: built|third_party`** (default `built`, set by the library workflow): for a built image, a pre-pass scan refuses any entry whose CVE has a fixed version in it (roll forward). A third-party mirror may ignore one whose fix no upstream release ships.
+- **Security, a pre-existing hole: Trivy applied an unchecked workspace `./.trivyignore` by default** (trivy-action sets `TRIVY_IGNOREFILE` only when given a file), so a PR adding one silenced the required scan, secrets included (PROOF on #13). `scan` now refuses any `.trivyignore*` in the workspace, and pins `TRIVY_IGNOREFILE` to a nonexistent path when there's no input.
+  - **Tests:** `tests/trivyignore.sh` (29 cases + 10 mutants). `scan-ignore` runs live on the vulnerable fixture: every id ignored passes as `third_party`; all-but-one fails; the same file as `built` is refused; a planted plain `.trivyignore` with no input is refused.
 - **`skip-marker-check`: a PR can't land a CI-skip marker on the default branch** (ORCA,
   2026-11-29, after VERIFY found tf-workflows' squash `3783cc4` ran no workflow).
   - **What it checks:** the PR title, body and commit messages, all of which a squash merge

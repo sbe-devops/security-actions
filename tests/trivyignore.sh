@@ -6,6 +6,7 @@ set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MUT=""; [ "${1:-}" = "--mutants" ] && { MUT=1; shift; }
 chk="${1:-$here/../.github/actions/scan/check_ignore.py}"
+act="${2:-$here/../.github/actions/scan/action.yml}"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/trivyign.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 pass=0 fail=0
@@ -94,12 +95,47 @@ refuse "a path leaving the workspace" "must be a relative path inside the worksp
 run notyaml.yaml "vulnerabilities: [ {id: CVE"
 refuse "YAML that doesn't parse" "unreadable"
 
+echo "── artifact-origin: built refuses an entry whose CVE has a FIXED version in the image ──"
+cat > "$tmp/prepass.json" <<'JSON'
+{"Results":[{"Vulnerabilities":[
+ {"VulnerabilityID":"CVE-2026-00001","PkgName":"openssl","FixedVersion":"3.0.9"},
+ {"VulnerabilityID":"CVE-2026-00002","PkgName":"zlib","FixedVersion":""}]}]}
+JSON
+fx() { printf '%s' "$2" > "$tmp/$1"; (cd "$tmp" && python3 "$chk" "$1" --today 2026-12-01 --fixed-from prepass.json) > "$tmp/out" 2>&1; rc=$?; }
+fx unfixed.yaml "$V
+$(e CVE-2026-00002 'no fixed release' 2026-12-31)"
+accept "built: an UNFIXED CVE may be ignored"
+fx fixed.yaml "$V
+$(e CVE-2026-00001 'r' 2026-12-31)"
+refuse "built: a FIXED CVE is refused (roll forward)" "has a FIXED version in this image (openssl 3.0.9)"
+printf 'not json' > "$tmp/bad.json"
+(cd "$tmp" && python3 "$chk" unfixed.yaml --today 2026-12-01 --fixed-from bad.json) > "$tmp/out" 2>&1; rc=$?
+refuse "built: an unreadable pre-pass result" "unreadable scan result"
+run third.yaml "$V
+$(e CVE-2026-00001 'no external-dns release ships the fix' 2026-12-31)"
+accept "third_party (no --fixed-from): the same fixed CVE may be ignored, dated and reasoned"
+
+echo "── the workspace refusal (the action's own step): an unchecked .trivyignore* ────"
+step() { python3 -c 'import sys,yaml
+a=yaml.safe_load(open(sys.argv[1]))
+for s in a["runs"]["steps"]:
+    if s.get("name")=="Refuse an unchecked .trivyignore in the workspace": print(s["run"]); break
+else: sys.exit("no refusal step")' "$act"; }
+REFUSE="$(step)" || { bad "the refusal step exists" "not found in $act"; REFUSE="exit 0"; }
+ws() { rm -rf "$tmp/ws"; mkdir -p "$tmp/ws/.git" "$tmp/ws/sub"; for f in "$@"; do printf 'CVE-2026-00001\n' > "$tmp/ws/$f"; done
+  GITHUB_WORKSPACE="$tmp/ws" bash -c "$REFUSE" > "$tmp/out" 2>&1; rc=$?; }
+ws; accept "a clean workspace passes"
+ws .trivyignore; refuse "a plain .trivyignore at the root" "unchecked Trivy ignore file"
+ws sub/.trivyignore.yaml; refuse "a .trivyignore.yaml in a subdirectory" "sub/.trivyignore.yaml"
+ws .git/.trivyignore; accept "inside .git/ is not the workspace's"
+ws trivyignore.yaml; accept "the input's own name (trivyignore.yaml, no leading dot) is fine"
+
 if [ -n "$MUT" ]; then
   echo "── mutants: each rule catches its own regression ────────────────────────────────"
   mutant() { # <name> <perl -0 program>
     cp "$chk" "$tmp/m.py"; perl -0pi -e "$2" "$tmp/m.py"
     if cmp -s "$chk" "$tmp/m.py"; then bad "mutant $1" "NO-OP: the anchor moved"; return; fi
-    if bash "$0" "$tmp/m.py" > "$tmp/mout" 2>&1; then bad "mutant SURVIVED: $1" "the suite still passes"; else ok "mutant killed: $1"; fi
+    if bash "$0" "$tmp/m.py" "$act" > "$tmp/mout" 2>&1; then bad "mutant SURVIVED: $1" "the suite still passes"; else ok "mutant killed: $1"; fi
   }
   mutant "T1 an expired entry is accepted"            's/if exp < today:/if False:/'
   mutant "T2 no ceiling on the expiry"                's/elif \(exp - today\)\.days > a\.max_days:/elif False:/'
@@ -109,6 +145,10 @@ if [ -n "$MUT" ]; then
   mutant "T6 duplicate keys are kept, not refused"    's/raise yaml\.constructor\.ConstructorError\(None, None, f"duplicate key \{key!r\}", k\.start_mark\)/pass/'
   mutant "T7 the plain format is accepted"            's/if not re\.search\(r"\\\.ya\?ml\$", p\):/if False:/'
   mutant "T8 a symlink is followed"                   's/if os\.path\.islink\(p\) or not os\.path\.isfile\(p\):/if not os.path.isfile(p):/'
+  mutant "T9 a fixed CVE is accepted for a built image" 's/            if e\["id"\] in fixed:/            if False:/'
+  # the refusal step, mutated in a copy of action.yml
+  cp "$act" "$tmp/a.yml"; perl -0pi -e 's/        if \[ -n "\$found" \]; then/        if false; then/' "$tmp/a.yml"
+  if cmp -s "$act" "$tmp/a.yml"; then bad "mutant T10" "NO-OP"; elif bash "$0" "$chk" "$tmp/a.yml" > "$tmp/mout" 2>&1; then bad "mutant SURVIVED: T10 the workspace refusal is off" "suite passed"; else ok "mutant killed: T10 the workspace refusal is off"; fi
 fi
 
 printf '\ntrivyignore: %s passed, %s failed\n' "$pass" "$fail"
