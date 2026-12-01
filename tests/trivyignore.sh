@@ -135,7 +135,8 @@ ws Trivy.YML; refuse "a Trivy.YML at the root" "Trivy.YML"
 ws .trivy.yaml; refuse "a .trivy.yaml at the root" ".trivy.yaml"
 ws trivy-secret.yaml; refuse "a trivy-secret.yaml at the root (Trivy's default --secret-config)" "trivy-secret.yaml"
 ws sub/trivy.yaml; accept "a trivy.yaml in a SUBDIRECTORY (not loaded: Trivy reads its working directory)"
-if [ -f "$tmp/rt/scan-no-config.yaml" ] && [ -f "$tmp/rt/scan-no-secret-config.yaml" ]; then ok "...and the pinned config + secret-config files exist"; else bad "pinned config files" "missing"; fi
+touch "$tmp/rt/scan-builtin-secret-rules.yaml"; GITHUB_WORKSPACE="$tmp/ws" RUNNER_TEMP="$tmp/rt" bash -c "$REFUSE" > /dev/null 2>&1
+if [ -f "$tmp/rt/scan-no-config.yaml" ] && [ ! -e "$tmp/rt/scan-builtin-secret-rules.yaml" ]; then ok "...the pinned config exists, and the secret-config path is ABSENT (built-in rules; an empty file is a decode error)"; else bad "pinned config files" "config missing, or the secret-config path survived"; fi
 ws .git/.trivyignore; accept "inside .git/ is not the workspace's"
 ws trivyignore.yaml; accept "the input's own name (trivyignore.yaml, no leading dot) is fine"
 
