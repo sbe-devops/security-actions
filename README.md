@@ -61,6 +61,23 @@ Pin all references to a tag. Never use `@main`.
 
 Requires `security-events: write` to upload SARIF.
 
+
+**`trivyignore` (optional): suppress a CVE that has NO fixed release, by ID, with a reason and an end date.**
+A fixed CVE is rolled forward (a new image or chart), never ignored. Pass a path to a **Trivy YAML** ignore
+file; anything but this exact shape is refused before Trivy runs:
+
+```yaml
+vulnerabilities:
+  - id: CVE-2026-78661            # exact CVE-YYYY-NNNN or GHSA-xxxx-xxxx-xxxx; never a pattern
+    statement: x/net html DoS; fixed in x/net 0.62.0, no external-dns release with it yet (v0.24.0)
+    expired_at: 2026-12-31        # a date, not past, at most 90 days out
+```
+
+**`artifact-origin`** (set by the library workflow, never the PR): `built` (default) refuses an entry whose CVE has a **fixed version in the image** (a pre-pass scan reads it): an image we build rolls forward. `third_party` (image-mirror) may name one, when no upstream **release** ships the fix yet, and says so in `statement`. **Nothing in the workspace configures the scan.** Trivy loads three files from its working directory by default: `.trivyignore`, `trivy.yaml` (any flag: scanners, skip-dirs, ignore-policy…) and `trivy-secret.yaml`. The action refuses any `.trivyignore*` anywhere and any `trivy.y(a)ml` / `.trivy.y(a)ml` / `trivy-secret.y(a)ml` at the root, case-insensitively. It also pins `TRIVY_IGNOREFILE`, `TRIVY_CONFIG` and `TRIVY_SECRET_CONFIG` to empty files, `TRIVY_SCANNERS` to `vuln,secret`, and `TRIVY_IGNORE_POLICY` / `TRIVY_SKIP_DIRS` / `TRIVY_SKIP_FILES` to empty, overriding a calling job's env too.
+
+No other keys, no duplicates. **Trivy stops applying an entry once `expired_at` has passed**, so a lapsed
+suppression fails the scan again by itself, and this action also refuses an already-expired entry outright,
+so the file gets cleaned up instead of silently doing nothing.
 ### sbom
 
 ```yaml
