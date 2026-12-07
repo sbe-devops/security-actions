@@ -38,6 +38,7 @@ Scan and SBOM run against the local image before it is pushed. Sign and Attest r
 | `sign` | `.github/actions/sign` | Cosign keyless image signing via Sigstore/Fulcio | Post-push |
 | `attest` | `.github/actions/attest` | Cosign SBOM attestation attached to image digest | Post-push |
 | `workflow-lint` | `.github/actions/workflow-lint` | Gate: no `${{ }}` pasted into anything that runs (zizmor + actionlint + sinks they miss) | Every PR (required check) |
+| `skip-marker-check` | `.github/actions/skip-marker-check` | Gate: no CI-skip marker in a PR's title, body or commits (it would land in main's squash commit) | Every PR (required check) |
 
 ---
 
@@ -62,6 +63,22 @@ Requires `security-events: write` to upload SARIF.
 
 `trivy-version` (default `0.70.0`) must be `X.Y.Z` with no leading `v`. Anything else is refused before Trivy is installed.
 
+**`trivyignore` (optional): suppress a CVE that has NO fixed release, by ID, with a reason and an end date.**
+A fixed CVE is rolled forward (a new image or chart), never ignored. Pass a path to a **Trivy YAML** ignore
+file; anything but this exact shape is refused before Trivy runs:
+
+```yaml
+vulnerabilities:
+  - id: CVE-2026-78661            # exact CVE-YYYY-NNNN or GHSA-xxxx-xxxx-xxxx; never a pattern
+    statement: x/net html DoS; fixed in x/net 0.62.0, no external-dns release with it yet (v0.24.0)
+    expired_at: 2026-12-31        # a date, not past, at most 90 days out
+```
+
+**`artifact-origin`** (set by the library workflow, never the PR): `built` (default) refuses an entry whose CVE has a **fixed version in the image** (a pre-pass scan reads it): an image we build rolls forward. `third_party` (image-mirror) may name one, when no upstream **release** ships the fix yet, and says so in `statement`. **Nothing in the workspace configures the scan.** Trivy loads three files from its working directory by default: `.trivyignore`, `trivy.yaml` (any flag: scanners, skip-dirs, ignore-policy…) and `trivy-secret.yaml`. The action refuses any `.trivyignore*` anywhere and any `trivy.y(a)ml` / `.trivy.y(a)ml` / `trivy-secret.y(a)ml` at the root, case-insensitively. It also pins `TRIVY_IGNOREFILE`, `TRIVY_CONFIG` and `TRIVY_SECRET_CONFIG` to empty files, `TRIVY_SCANNERS` to `vuln,secret`, and `TRIVY_IGNORE_POLICY` / `TRIVY_SKIP_DIRS` / `TRIVY_SKIP_FILES` to empty, overriding a calling job's env too.
+
+No other keys, no duplicates. **Trivy stops applying an entry once `expired_at` has passed**, so a lapsed
+suppression fails the scan again by itself, and this action also refuses an already-expired entry outright,
+so the file gets cleaned up instead of silently doing nothing.
 ### sbom
 
 ```yaml
@@ -103,6 +120,42 @@ Output `sbom-file` contains the path to the generated SBOM and can be passed to 
 `sbom-file` must be a regular file under `RUNNER_TEMP` or `GITHUB_WORKSPACE`, after symlinks and `..` are resolved. The SBOM becomes a public attestation, so a file the job didn't make (`~/.docker/config.json`, say) is refused.
 
 ---
+
+### skip-marker-check
+
+**The gate: a PR can't land a CI-skip marker on the default branch.** A squash merge's commit
+message is the PR title plus " (#N)", then the PR body or the PR's commit messages (the repo's
+squash setting). GitHub runs **no** push or pull_request workflow on a head commit that carries
+one of its skip markers: the bracketed skip-ci, ci-skip, no-ci, skip-actions and actions-skip
+markers anywhere, or a `skip-checks: true` trailer. On 2026-11-29 tf-workflows' squash
+`3783cc4` (#17) ran no CI and no Release Drafter because its title quoted the marker it was
+about. On an infra repo, that silently skips an apply.
+
+```yaml
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]   # edited: a retitled PR is re-checked
+jobs:
+  skip-marker-check:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read        # to list the PR's commits
+    steps:
+      - uses: sbe-devops/security-actions/.github/actions/skip-marker-check@vX.Y.Z
+```
+
+- **Checked:** the title, the body and every commit message in the PR (the commits endpoint
+  returns at most 250). Matching is case-insensitive and anywhere on a line, which is wider than
+  GitHub's on purpose: a false alarm costs a title edit.
+- **Write it as "CI-skip marker"** in text that talks about the marker.
+- **Inputs:** `allow` (exactly `"true"` lets markers through, for a repo that means to skip CI
+  on main; anything else checks), `commits` (exactly `"false"` skips commit messages, for a repo
+  that squashes with title and body only), `token` (default `github.token`).
+- **Refused:** any event but `pull_request`/`pull_request_target`, and an empty title.
+- **Not covered:** a merge-commit or rebase merge that GitHub writes from text this check never
+  saw, and a title edited in the merge dialog at merge time.
 
 ### workflow-lint
 
