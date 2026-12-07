@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Node.js 24 inventory (ORCA 12-07): every action this repo runs or ships is already on node24** (checkout v5.0.0/v7.0.1, setup-go v7.0.0, anchore/sbom-action v0, read from each `action.yml` at its pin; trivy-action and cosign-installer are composite, and trivy-action's nested actions are node24 too). The one node20 pin was the `fail-github-script` workflow-lint fixture (github-script v7.0.1), which is linted, never run. It's now v9.0.0, and the fixture still fails on `template-injection` (28/28 fixtures pass).
+
 ### Added
 
 - **`scan`: a `trivyignore` input, which suppresses a CVE with no fixed release by ID, with a reason and an expiry** (a fleet capability, ORCA 2026-12-01; first used for external-dns's CVE-2026-78661).
