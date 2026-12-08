@@ -61,14 +61,16 @@ runs:
         fi
         # Inside those dirs a job also writes credentials, some of them JSON (a cloud auth
         # action's key file in the workspace). So the file must BE an SBOM of the declared type:
-        # a JSON object carrying that format's own top-level marker.
+        # a JSON object carrying that format's own top-level marker. EXACTLY ONE JSON value: `jq -e`
+        # judges only the LAST value, so a credential followed by an SBOM object would pass (INFRA, 12-07).
+        # `-s` reads every value into one array, and `length == 1` refuses anything else.
         command -v jq >/dev/null || { echo "::error::jq is required to check sbom-file"; exit 1; }
         case "$SBOM_TYPE" in
           cyclonedx) want='type == "object" and .bomFormat == "CycloneDX"' ;;
           spdxjson)  want='type == "object" and (.spdxVersion | type == "string" and startswith("SPDX-"))' ;;
         esac
-        if ! jq -e "$want" -- "$real" >/dev/null 2>&1; then
-          echo "::error::sbom-file is not a $SBOM_TYPE JSON SBOM (it must be a JSON object with that format's top-level marker)"
+        if ! jq -s -e "length == 1 and (.[0] | $want)" -- "$real" >/dev/null 2>&1; then
+          echo "::error::sbom-file is not a $SBOM_TYPE JSON SBOM (it must be exactly one JSON object with that format's top-level marker)"
           exit 1
         fi
         # Attest exactly the file checked here, not the path re-resolved after a third-party step.

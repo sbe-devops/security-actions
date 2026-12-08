@@ -127,7 +127,10 @@ mkdir -p "$ws/.git" && printf '[http]\n\textraheader = AUTHORIZATION: basic Y2Fu
 printf 'AWS_SECRET_ACCESS_KEY<<EOF\ncanary\nEOF\n' > set_env_canary
 echo '{"type":"service_account","private_key":"canary"}' > "$ws/gha-creds-canary.json"
 echo '{"spdxVersion":"SPDX-2.3"}' > wrongtype.json; echo '[{"bomFormat":"CycloneDX"}]' > array.json
-for c in "$ws/.git/config" set_env_canary "$ws/gha-creds-canary.json" array.json; do
+# INFRA 12-07: a credential, THEN a valid SBOM object, in one file. `jq -e` alone judges the last value only.
+printf '%s\n%s\n' '{"type":"service_account","private_key":"canary"}' '{"bomFormat":"CycloneDX","spdxVersion":"SPDX-2.3"}' > "$ws/two-values.json"
+: > empty.json
+for c in "$ws/.git/config" set_env_canary "$ws/gha-creds-canary.json" array.json "$ws/two-values.json" empty.json; do
   for t in cyclonedx spdxjson; do
     if IMAGE_REF="$GOOD" SBOM_FILE="$c" SBOM_TYPE=$t bash attest-check.sh >/dev/null 2>&1; then echo "  🔴 attest accepted $t sbom-file $(basename "$c")"; fail=1
     else echo "  ✅ attest refused $t sbom-file $(basename "$c")"; fi
@@ -137,9 +140,18 @@ for c in cyclonedx:wrongtype.json spdxjson:sbom.json; do
   if IMAGE_REF="$GOOD" SBOM_FILE="${c#*:}" SBOM_TYPE="${c%%:*}" bash attest-check.sh >/dev/null 2>&1; then echo "  🔴 attest accepted ${c#*:} as ${c%%:*}"; fail=1
   else echo "  ✅ attest refused ${c#*:} as ${c%%:*} (wrong format)"; fi
 done
+# MUTANT: back to judging the last value only, the two-value file passes for both types.
+# shellcheck disable=SC2016 # sed patterns, deliberately unexpanded
+sed 's/jq -s -e "length == 1 and (.\[0\] | \$want)"/jq -e "$want"/' attest-check.sh > attest-mut4.sh
+if cmp -s attest-check.sh attest-mut4.sh; then echo "  🔴 MUTANT: the single-value anchor didn't apply"; fail=1
+else
+  n=0; for t in cyclonedx spdxjson; do IMAGE_REF="$GOOD" SBOM_FILE="$ws/two-values.json" SBOM_TYPE=$t bash attest-mut4.sh >/dev/null 2>&1 && n=$((n+1)); done
+  if [ "$n" = 2 ]; then echo "  ✅ MUTANT: judging the last value only, the two-value file passes as both types (the case is load-bearing)"
+  else echo "  🔴 MUTANT: judging the last value only, the two-value file passed $n of 2"; fail=1; fi
+fi
 # MUTANT: with the content check removed, all 4 credential files pass as cyclonedx.
 # shellcheck disable=SC2016 # sed patterns, deliberately unexpanded
-sed 's/if ! jq -e "\$want"/if false \&\& jq -e "$want"/' attest-check.sh > attest-mut2.sh
+sed 's/if ! jq -s -e /if false \&\& jq -s -e /' attest-check.sh > attest-mut2.sh
 if cmp -s attest-check.sh attest-mut2.sh; then echo "  🔴 MUTANT: the content-check anchor didn't apply"; fail=1
 else
   n=0; for c in "$ws/.git/config" set_env_canary "$ws/gha-creds-canary.json" array.json; do
