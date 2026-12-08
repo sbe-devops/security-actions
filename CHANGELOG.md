@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **`attest`: the SBOM file must be exactly ONE JSON value** (INFRA's second review of #10, 12-07). `jq -e` judges only the last value in a file, so a credential object followed by a CycloneDX object passed the "is an SBOM" check and would have been published whole. The check now slurps (`jq -s`) and requires `length == 1`. An empty file is refused too.
+  - **Tests:** a two-value file (a credential, then an object carrying both formats' markers) and an empty file are refused for both types. A mutant that reverts to judging only the last value lets the two-value file pass as both types.
+
 - **`attest` no longer accepts `sbom-type: spdx`, and the SBOM file must be an SBOM** (PROOF on #10, 12-07). cosign wraps an `spdx` (tag-value) predicate as raw text with no parse, so any text file under `RUNNER_TEMP` or `GITHUB_WORKSPACE` (`.git/config`, a step's exported env) could be published to the registry and Rekor's public log. No SBE caller sets `sbom-type`; the `sbom` action never makes tag-value.
   - **Allowed types:** `cyclonedx` (default) and `spdxjson`. **Breaking only for a caller passing `spdx`**, and none does.
   - **Content check:** the file must be a JSON object with `bomFormat: CycloneDX` or `spdxVersion: SPDX-…` matching the type. This also refuses a JSON credential inside the job's dirs (a cloud auth action's key file), which the JSON-parsing types would otherwise publish.
