@@ -25,7 +25,7 @@ step "$root/.github/actions/scan/action.yml" "Check inputs" "$work/scan-check.sh
 cd "$work" || exit 2
 # The job's own dirs, as attest's confinement sees them. The real ones in CI are parents of
 # $outside, so they are replaced, not inherited.
-export RUNNER_TEMP="$work" GITHUB_WORKSPACE="$ws"
+export RUNNER_TEMP="$work" GITHUB_WORKSPACE="$ws" GITHUB_OUTPUT="$work/gh_output"
 GOOD="112401921630.dkr.ecr.us-east-1.amazonaws.com/mcp-gateway@sha256:$(printf 'a%.0s' {1..64})"
 echo '{"bomFormat":"CycloneDX"}' > sbom.json
 # shellcheck disable=SC2016 # payloads, deliberately unexpanded
@@ -40,7 +40,7 @@ for r in "${refs[@]}"; do
   done
 done
 # shellcheck disable=SC2016
-for t in 'cyclonedx$(touch PWNED)' 'slsaprovenance' '' 'cyclonedx; touch PWNED'; do
+for t in 'cyclonedx$(touch PWNED)' 'slsaprovenance' '' 'cyclonedx; touch PWNED' 'spdx'; do
   rm -f PWNED
   if IMAGE_REF="$GOOD" SBOM_FILE=sbom.json SBOM_TYPE="$t" bash attest-check.sh >/dev/null 2>&1 || [ -e PWNED ]; then echo "  🔴 attest accepted sbom-type ${t:0:30}"; fail=1
   else echo "  ✅ attest refused sbom-type ${t:0:30}"; fi
@@ -54,8 +54,8 @@ for f in '--output=/etc/x' '' 'missing.json' 'link.json' 'sbom.json$(touch PWNED
 done
 # sbom-file outside the job's dirs: a credential file, a `..` walk out, a symlinked dir that
 # points out, and a sibling that only shares RUNNER_TEMP's prefix.
-echo '{"auths":{}}' > "$outside/config.json"
-mkdir -p "${work}x" && echo '{}' > "${work}x/config.json"
+echo '{"bomFormat":"CycloneDX"}' > "$outside/config.json"   # a valid SBOM, so only the confinement refuses it
+mkdir -p "${work}x" && echo '{"bomFormat":"CycloneDX"}' > "${work}x/config.json"
 ln -sfn "$outside" lnkdir
 escapes=("$outside/config.json" "$work/../$(basename "$outside")/config.json" "lnkdir/config.json" "${work}x/config.json")
 labels=("a file outside both dirs" "a .. walk out of RUNNER_TEMP" "a symlinked dir pointing out" "a sibling sharing RUNNER_TEMP's prefix")
@@ -112,9 +112,46 @@ fi
 for s in sign-check attest-check; do
   if IMAGE_REF="$GOOD" SBOM_FILE=sbom.json SBOM_TYPE=cyclonedx bash "$s.sh" >/dev/null 2>&1; then echo "  ✅ $s passes a digest reference (control)"; else echo "  🔴 $s refused a good reference"; fail=1; fi
 done
-for t in cyclonedx spdx spdxjson; do
-  if IMAGE_REF="$GOOD" SBOM_FILE=sbom.json SBOM_TYPE=$t bash attest-check.sh >/dev/null 2>&1; then echo "  ✅ attest passes $t (control)"; else echo "  🔴 attest refused $t"; fail=1; fi
+echo '{"spdxVersion":"SPDX-2.3","SPDXID":"SPDXRef-DOCUMENT"}' > spdx.json
+for c in cyclonedx:sbom.json spdxjson:spdx.json; do
+  if IMAGE_REF="$GOOD" SBOM_FILE="${c#*:}" SBOM_TYPE="${c%%:*}" bash attest-check.sh >/dev/null 2>&1; then echo "  ✅ attest passes ${c%%:*} (control)"; else echo "  🔴 attest refused ${c%%:*}"; fail=1; fi
 done
+# The checked path is handed to the Attest step: the resolved file, not the input spelling.
+: > "$GITHUB_OUTPUT"; ln -sfn "$work" here
+if IMAGE_REF="$GOOD" SBOM_FILE=here/sbom.json SBOM_TYPE=cyclonedx bash attest-check.sh >/dev/null 2>&1 \
+   && [ "$(cat "$GITHUB_OUTPUT")" = "sbom-file=$(realpath -- "$work/sbom.json")" ]; then echo "  ✅ attest hands the resolved path forward"
+else echo "  🔴 attest did not hand the resolved path forward: $(cat "$GITHUB_OUTPUT")"; fail=1; fi
+# PROOF 12-07: a credential file INSIDE the job's dirs. Text (.git/config, set_env) and JSON
+# (a cloud key file) are both refused for both types, because neither is an SBOM.
+mkdir -p "$ws/.git" && printf '[http]\n\textraheader = AUTHORIZATION: basic Y2FuYXJ5\n' > "$ws/.git/config"
+printf 'AWS_SECRET_ACCESS_KEY<<EOF\ncanary\nEOF\n' > set_env_canary
+echo '{"type":"service_account","private_key":"canary"}' > "$ws/gha-creds-canary.json"
+echo '{"spdxVersion":"SPDX-2.3"}' > wrongtype.json; echo '[{"bomFormat":"CycloneDX"}]' > array.json
+for c in "$ws/.git/config" set_env_canary "$ws/gha-creds-canary.json" array.json; do
+  for t in cyclonedx spdxjson; do
+    if IMAGE_REF="$GOOD" SBOM_FILE="$c" SBOM_TYPE=$t bash attest-check.sh >/dev/null 2>&1; then echo "  🔴 attest accepted $t sbom-file $(basename "$c")"; fail=1
+    else echo "  ✅ attest refused $t sbom-file $(basename "$c")"; fi
+  done
+done
+for c in cyclonedx:wrongtype.json spdxjson:sbom.json; do
+  if IMAGE_REF="$GOOD" SBOM_FILE="${c#*:}" SBOM_TYPE="${c%%:*}" bash attest-check.sh >/dev/null 2>&1; then echo "  🔴 attest accepted ${c#*:} as ${c%%:*}"; fail=1
+  else echo "  ✅ attest refused ${c#*:} as ${c%%:*} (wrong format)"; fi
+done
+# MUTANT: with the content check removed, all 4 credential files pass as cyclonedx.
+# shellcheck disable=SC2016 # sed patterns, deliberately unexpanded
+sed 's/if ! jq -e "\$want"/if false \&\& jq -e "$want"/' attest-check.sh > attest-mut2.sh
+if cmp -s attest-check.sh attest-mut2.sh; then echo "  🔴 MUTANT: the content-check anchor didn't apply"; fail=1
+else
+  n=0; for c in "$ws/.git/config" set_env_canary "$ws/gha-creds-canary.json" array.json; do
+    IMAGE_REF="$GOOD" SBOM_FILE="$c" SBOM_TYPE=cyclonedx bash attest-mut2.sh >/dev/null 2>&1 && n=$((n+1)); done
+  if [ "$n" = 4 ]; then echo "  ✅ MUTANT: without the content check, all 4 credential files pass (the cases are load-bearing)"
+  else echo "  🔴 MUTANT: without the content check, only $n of 4 pass"; fail=1; fi
+fi
+# MUTANT: with spdx allowed again, it passes the type check (the 'spdx' refusal is load-bearing).
+sed 's/cyclonedx|spdxjson) ;;/cyclonedx|spdx|spdxjson) ;;/' attest-check.sh > attest-mut3.sh
+if cmp -s attest-check.sh attest-mut3.sh; then echo "  🔴 MUTANT: the type anchor didn't apply"; fail=1
+elif IMAGE_REF="$GOOD" SBOM_FILE=sbom.json SBOM_TYPE=spdx bash attest-mut3.sh 2>&1 | grep -q 'sbom-type must be'; then echo "  🔴 MUTANT: spdx still refused by the type check"; fail=1
+else echo "  ✅ MUTANT: with spdx re-allowed, the type check no longer refuses it"; fi
 if git -C "$root" cat-file -e v0.4.0:.github/actions/sign/action.yml 2>/dev/null; then
   git -C "$root" show v0.4.0:.github/actions/sign/action.yml > old-sign.yml
   step old-sign.yml "Sign image" old.tpl

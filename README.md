@@ -112,12 +112,14 @@ Output `sbom-file` contains the path to the generated SBOM and can be passed to 
   with:
     image-ref: ${{ env.IMAGE_URI }}@${{ steps.push.outputs.digest }}
     sbom-file: ${{ steps.sbom.outputs.sbom-file }}
-    sbom-type: cyclonedx   # default — also: spdx
+    sbom-type: cyclonedx   # default — also: spdxjson
 ```
 
 `image-ref` must include the digest. Requires `id-token: write`.
 
 `sbom-file` must be a regular file under `RUNNER_TEMP` or `GITHUB_WORKSPACE`, after symlinks and `..` are resolved. The SBOM becomes a public attestation, so a file the job didn't make (`~/.docker/config.json`, say) is refused.
+
+The file must also be an SBOM of the declared type: a JSON object with `"bomFormat": "CycloneDX"` (`cyclonedx`) or an `"spdxVersion": "SPDX-…"` (`spdxjson`). That refuses a credential file inside the job's own dirs (`.git/config`, a cloud auth action's JSON key). `spdx` (tag-value) isn't accepted: cosign publishes that predicate as raw text without parsing it. The `sbom` action never produces it.
 
 ---
 

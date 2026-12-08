@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **`attest` no longer accepts `sbom-type: spdx`, and the SBOM file must be an SBOM** (PROOF on #10, 12-07). cosign wraps an `spdx` (tag-value) predicate as raw text with no parse, so any text file under `RUNNER_TEMP` or `GITHUB_WORKSPACE` (`.git/config`, a step's exported env) could be published to the registry and Rekor's public log. No SBE caller sets `sbom-type`; the `sbom` action never makes tag-value.
+  - **Allowed types:** `cyclonedx` (default) and `spdxjson`. **Breaking only for a caller passing `spdx`**, and none does.
+  - **Content check:** the file must be a JSON object with `bomFormat: CycloneDX` or `spdxVersion: SPDX-…` matching the type. This also refuses a JSON credential inside the job's dirs (a cloud auth action's key file), which the JSON-parsing types would otherwise publish.
+  - **Attest uses the checked path:** "Check inputs" hands its resolved path to "Attest SBOM" through a step output, so the file attested is the one checked, not the input re-resolved after cosign-installer runs.
+  - **Tests:** `tests/input-injection.sh` refuses 4 credential canaries for both types and each wrong-format file, plus two mutants (content check removed: all 4 pass; `spdx` re-allowed: the type check passes it).
+
 ### Changed
 
 - **Node.js 24 inventory (ORCA 12-07): every action this repo runs or ships is already on node24** (checkout v5.0.0/v7.0.1, setup-go v7.0.0, anchore/sbom-action v0, read from each `action.yml` at its pin; trivy-action and cosign-installer are composite, and trivy-action's nested actions are node24 too). The one node20 pin was the `fail-github-script` workflow-lint fixture (github-script v7.0.1), which is linted, never run. It's now v9.0.0, and the fixture still fails on `template-injection` (28/28 fixtures pass).
