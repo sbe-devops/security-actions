@@ -61,6 +61,7 @@ Pin all references to a tag. Never use `@main`.
 
 Requires `security-events: write` to upload SARIF.
 
+`trivy-version` (default `0.70.0`) must be `X.Y.Z` with no leading `v`. Anything else is refused before Trivy is installed.
 
 **`trivyignore` (optional): suppress a CVE that has NO fixed release, by ID, with a reason and an end date.**
 A fixed CVE is rolled forward (a new image or chart), never ignored. Pass a path to a **Trivy YAML** ignore
@@ -111,10 +112,14 @@ Output `sbom-file` contains the path to the generated SBOM and can be passed to 
   with:
     image-ref: ${{ env.IMAGE_URI }}@${{ steps.push.outputs.digest }}
     sbom-file: ${{ steps.sbom.outputs.sbom-file }}
-    sbom-type: cyclonedx   # default — also: spdx
+    sbom-type: cyclonedx   # default — also: spdxjson
 ```
 
 `image-ref` must include the digest. Requires `id-token: write`.
+
+`sbom-file` must be a regular file under `RUNNER_TEMP` or `GITHUB_WORKSPACE`, after symlinks and `..` are resolved. The SBOM becomes a public attestation, so a file the job didn't make (`~/.docker/config.json`, say) is refused.
+
+The file must also be an SBOM of the declared type: a JSON object with `"bomFormat": "CycloneDX"` (`cyclonedx`) or an `"spdxVersion": "SPDX-…"` (`spdxjson`). That refuses a credential file inside the job's own dirs (`.git/config`, a cloud auth action's JSON key). `spdx` (tag-value) isn't accepted: cosign publishes that predicate as raw text without parsing it. The `sbom` action never produces it.
 
 ---
 
