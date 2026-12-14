@@ -299,13 +299,30 @@ jobs:
       - name: Each part of the check is load-bearing (mutants)
         run: bash tests/mutate-skip-marker-check.sh
 
+  pins:
+    name: every action pinned (self, cases, mutants)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - name: This repo, by the action itself (with --resolve)
+        uses: ./.github/actions/pins
+      - name: The check against its cases
+        run: bash tests/pins.sh
+      - name: Each part of the check is load-bearing (mutants)
+        run: bash tests/mutate-pins.sh
+
   # The one check a ruleset requires: it survives jobs being added or renamed, and with
   # `always()` it reports even when a job it needs fails. Every needed job must SUCCEED (none
   # here is conditional, so a skip is a fault, not a pass).
   gate:
     name: gate
     if: always()
-    needs: [scan-pass, scan-reject, scan-report-only, scan-ignore, trivyignore-check, workflow-lint, input-injection, skip-marker-check]
+    needs: [scan-pass, scan-reject, scan-report-only, scan-ignore, trivyignore-check, workflow-lint, input-injection, skip-marker-check, pins]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:

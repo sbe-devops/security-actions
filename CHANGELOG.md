@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`pins`: every `uses` pinned so it can't move** (CE-2026-12-14-03, the tj-actions/changed-files tag hijack). This is the check reviewed in container-workflows#27 (PROOF + INFRA ✅ @ `81b6da7`), made one shared implementation (ADR-0042), plus the follow-up fixes:
+  - a **duplicate key** is refused (PyYAML kept the last);
+  - **`./` in a reusable (`workflow_call`) workflow** is refused (it resolves in the caller's checkout);
+  - a local ref with a **`..` segment** is refused;
+  - an opt-in `issue-on-failure` routes a red scheduled run to a tracking issue.
+  - Tests: `tests/pins.sh` (27 cases), `tests/mutate-pins.sh` (18 mutants). The `pins` CI job runs the action on this repo itself.
+
 ### Security
 
 - **`attest`: the SBOM file must be exactly ONE JSON value** (INFRA's second review of #10, 12-07). `jq -e` judges only the last value in a file, so a credential object followed by a CycloneDX object passed the "is an SBOM" check and would have been published whole. The check now slurps (`jq -s`) and requires `length == 1`. An empty file is refused too.
