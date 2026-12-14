@@ -1,0 +1,9 @@
+name: zz duplicate-key probe (temporary, removed in the next commit)
+on: pull_request
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "GitHub accepted a duplicate key"
