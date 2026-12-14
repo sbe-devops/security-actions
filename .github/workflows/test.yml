@@ -315,6 +315,8 @@ jobs:
         run: bash tests/pins.sh
       - name: Each part of the check is load-bearing (mutants)
         run: bash tests/mutate-pins.sh
+      - name: The action's own steps (a planted yaml.py, the issue's trigger) and their mutants
+        run: bash tests/pins-action.sh --mutants
 
   # The one check a ruleset requires: it survives jobs being added or renamed, and with
   # `always()` it reports even when a job it needs fails. Every needed job must SUCCEED (none

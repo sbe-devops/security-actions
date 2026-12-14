@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - a **duplicate key** is refused (PyYAML kept the last);
   - **`./` in a reusable (`workflow_call`) workflow** is refused (it resolves in the caller's checkout);
   - a local ref with a **`..` segment** is refused;
-  - an opt-in `issue-on-failure` routes a red scheduled run to a tracking issue.
+  - an opt-in `issue-on-failure` routes a red **scheduled** run to a tracking issue (never any other event);
+  - both Python calls run isolated (`-I`), so a `yaml.py` planted in the checked-out repo is never imported (PROOF, measured).
   - Tests: `tests/pins.sh` (27 cases), `tests/mutate-pins.sh` (18 mutants). The `pins` CI job runs the action on this repo itself.
 
 ### Security
