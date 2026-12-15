@@ -1,0 +1,71 @@
+name: Every action pinned
+description: >-
+  Fails when any `uses` in the repo can move: a third-party action that isn't pinned to a full commit SHA with a
+  `# vX.Y.Z` comment, an sbe-devops action that isn't on an exact release tag, a short SHA, a branch, `docker://`,
+  a `./` ref in a reusable (workflow_call) workflow or one with a `..` segment, or a duplicate `uses` key. Reads
+  every workflow and composite action as YAML, the way GitHub does. With resolve, each third-party pin must equal
+  its comment's tag upstream (annotated tags peeled). CE-2026-12-14-03, the tj-actions/changed-files tag hijack.
+
+inputs:
+  path:
+    description: The repo root to check, relative to the workspace. Default `.`.
+    required: false
+    default: "."
+  resolve:
+    description: >-
+      Any value but exactly "false" also checks every third-party pin against its upstream tag (git ls-remote,
+      public repos, no token). Exactly "false" checks the shapes only (no network).
+    required: false
+    default: "true"
+  issue-on-failure:
+    description: >-
+      Exactly "true" opens (or comments on) one tracking issue when the check fails ON A SCHEDULED RUN, so a
+      scheduled run that goes red reaches a reader, not only the workflow's notification email. Never on any
+      other event (a pull request, a fork's included). The job then needs `issues: write`.
+    required: false
+    default: "false"
+  token:
+    description: Token for issue-on-failure (issues write). The job's token by default.
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check every uses
+      shell: bash
+      env:
+        CHECK: ${{ github.action_path }}/pins.py
+        TARGET: ${{ inputs.path }}
+        RESOLVE: ${{ inputs.resolve }}
+      run: |
+        set -euo pipefail
+        # The target is a path inside the workspace: relative, no `..`, a directory.
+        case "/$TARGET/" in */../*) echo "::error title=pins::path may not contain a .. segment"; exit 1 ;; esac
+        case "$TARGET" in /*) echo "::error title=pins::path must be relative to the workspace"; exit 1 ;; esac
+        [ -d "$TARGET" ] || { echo "::error title=pins::path '$TARGET' is not a directory"; exit 1; }
+        # -I (isolated) on BOTH calls: no current directory, PYTHONPATH or user site on sys.path, so a yaml.py
+        # planted in the checked-out repo is never imported in place of PyYAML (PROOF on #17, measured).
+        python3 -I -c 'import yaml' 2>/dev/null || { echo "::error title=pins::python3 has no PyYAML on this runner, so nothing can be checked"; exit 1; }
+        args=("$TARGET")
+        [ "$RESOLVE" = "false" ] || args+=(--resolve)
+        python3 -I "$CHECK" "${args[@]}"
+
+    - name: Open or update the tracking issue
+      # Scheduled runs only: a pull request (a fork's, too) must never open issues here (PROOF on #17).
+      if: failure() && inputs.issue-on-failure == 'true' && github.event_name == 'schedule'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        REPO: ${{ github.repository }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        set -euo pipefail
+        title="pins: a pinned action failed its check"
+        body="The \`pins\` check failed in $RUN_URL. A third-party pin no longer equals its tag upstream (a moved tag, the tj-actions pattern), or something can move. Read the run before trusting that action again; never re-pin to a new commit unseen."
+        n="$(gh issue list --repo "$REPO" --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')"
+        if [ -n "$n" ]; then
+          gh issue comment "$n" --repo "$REPO" --body "Failed again: $RUN_URL"
+        else
+          gh issue create --repo "$REPO" --title "$title" --body "$body"
+        fi

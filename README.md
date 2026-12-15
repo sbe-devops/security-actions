@@ -39,6 +39,7 @@ Scan and SBOM run against the local image before it is pushed. Sign and Attest r
 | `attest` | `.github/actions/attest` | Cosign SBOM attestation attached to image digest | Post-push |
 | `workflow-lint` | `.github/actions/workflow-lint` | Gate: no `${{ }}` pasted into anything that runs (zizmor + actionlint + sinks they miss) | Every PR (required check) |
 | `skip-marker-check` | `.github/actions/skip-marker-check` | Gate: no CI-skip marker in a PR's title, body or commits (it would land in main's squash commit) | Every PR (required check) |
+| `pins` | `.github/actions/pins` | Gate: every `uses` pinned so it can't move (third-party by commit SHA + `# vX.Y.Z`, SBE by exact tag), checked against upstream | Every PR (required check), plus a weekly run |
 
 ---
 
@@ -159,6 +160,39 @@ jobs:
 - **Not covered:** a merge-commit or rebase merge that GitHub writes from text this check never
   saw, and a title edited in the merge dialog at merge time.
 
+### pins
+
+Fails when any `uses` in the repo can move (CE-2026-12-14-03, the tj-actions/changed-files tag hijack: a tag can be moved to other code, a commit can't).
+- **What it reads:** every workflow (`.github/**/*.y?ml`) and every composite `action.y?ml`, as YAML, the way GitHub does. Every mapping is walked for a `uses` key: steps, reusable-workflow jobs, composite steps, in any YAML spelling.
+- **Allowed:**
+  - a third-party action pinned to a **full commit SHA with a `# vX.Y.Z` comment**;
+  - an `sbe-devops/*` action on an **exact `vX.Y.Z` tag** (immutable by org ruleset);
+  - a local `./…` ref, except in a reusable workflow.
+- **Refused:**
+  - a floating tag, a branch, a short SHA, or a SHA without its comment;
+  - `docker://`;
+  - a local ref with a `..` segment;
+  - **`./` in a reusable (`workflow_call`) workflow**, which resolves in the caller's checkout;
+  - **a duplicate key** (YAML would otherwise keep only the last);
+  - a file that doesn't parse;
+  - a tree with no `uses` at all.
+- **`resolve`** (on by default): each third-party pin's comment tag is read upstream with `git ls-remote` (annotated tags peeled) and must equal the pinned SHA.
+
+```yaml
+jobs:
+  pins:
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@<sha> # vX.Y.Z
+        with:
+          persist-credentials: false
+      - uses: sbe-devops/security-actions/.github/actions/pins@vX.Y.Z
+```
+
+**On a schedule** (a tag moved upstream between PRs): add `issue-on-failure: "true"` and `permissions: { contents: read, issues: write }`. A red **scheduled** run then opens one tracking issue, or comments on the open one, so it reaches a reader rather than only the workflow's notification email. It never opens an issue on any other event (a pull request, a fork's included). Both Python calls run isolated (`-I`), so a `yaml.py` planted in the checked-out repo, or reached through `PYTHONPATH`, is never imported. ⚠️ GitHub disables a scheduled workflow in a public repo after 60 days without repository activity, and the disabling itself notifies no one, so a schedule there needs its own liveness plan.
+
 ### workflow-lint
 
 **The gate: no `${{ }}` expression is pasted into anything that runs** (`run:`, `script:`,
@@ -229,6 +263,7 @@ Set these in the calling job's `permissions` block:
 | `sbom` | _(none beyond default)_ |
 | `sign` | `id-token: write` |
 | `attest` | `id-token: write` |
+| `pins` | _(none beyond default)_; `issues: write` with `issue-on-failure: "true"` |
 
 `sign` and `attest` use keyless signing via Sigstore/Fulcio. The OIDC token issued by GitHub Actions (`id-token: write`) is exchanged for a short-lived Fulcio certificate; no private key material is stored anywhere. The signing event is recorded in the Sigstore Rekor transparency log.
 
