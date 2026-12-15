@@ -191,7 +191,7 @@ jobs:
       - uses: sbe-devops/security-actions/.github/actions/pins@vX.Y.Z
 ```
 
-**On a schedule** (a tag moved upstream between PRs): add `issue-on-failure: "true"` and `permissions: { contents: read, issues: write }`. A red **scheduled** run then opens one tracking issue, or comments on the open one, so it reaches a reader rather than only the workflow's notification email. It never opens an issue on any other event (a pull request, a fork's included). Both Python calls run isolated (`-I`), so a `yaml.py` planted in the checked-out repo, or reached through `PYTHONPATH`, is never imported. ⚠️ GitHub disables a scheduled workflow in a public repo after 60 days without repository activity, and the disabling itself notifies no one, so a schedule there needs its own liveness plan.
+**On a schedule** (a tag moved upstream between PRs): add `issue-on-failure: "true"` and `permissions: { contents: read, issues: write }`. A red **scheduled** run then opens one tracking issue, or comments on the open one, so it reaches a reader rather than only the workflow's notification email. The issue is written with the job's own `GITHUB_TOKEN`, so the `permissions:` block is the whole of what that step can do; the action takes no token input. It never opens an issue on any other event (a pull request, a fork's included). Both Python calls run isolated (`-I`), so a `yaml.py` planted in the checked-out repo, or reached through `PYTHONPATH`, is never imported. ⚠️ GitHub disables a scheduled workflow in a public repo after 60 days without repository activity, and the disabling itself notifies no one, so a schedule there needs its own liveness plan.
 
 ### workflow-lint
 
