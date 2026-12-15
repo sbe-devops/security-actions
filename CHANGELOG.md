@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **`pins`: the `token` input** (INFRA on #17). It was the only way to hand the issue step a broader token than `issues: write`. The step now uses the job's own `GITHUB_TOKEN`, scoped by the caller's `permissions:` block. A caller that still passes `token:` gets GitHub's "unexpected input" warning, and the value is ignored. Test I2, mutant A4.
+
+## [0.8.0] - 2026-12-15
+
 ### Added
 
 - **`pins`: every `uses` pinned so it can't move** (CE-2026-12-14-03, the tj-actions/changed-files tag hijack). This is the check reviewed in container-workflows#27 (PROOF + INFRA ✅ @ `81b6da7`), made one shared implementation (ADR-0042), plus the follow-up fixes:

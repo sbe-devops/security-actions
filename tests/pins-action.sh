@@ -27,6 +27,7 @@ a = yaml.safe_load(open(sys.argv[1]))
 steps = a["runs"]["steps"]
 open(sys.argv[2] + "/check.sh", "w").write(steps[0]["run"])
 open(sys.argv[2] + "/issue_if", "w").write(steps[1].get("if", ""))
+open(sys.argv[2] + "/issue_token", "w").write(str(steps[1].get("env", {}).get("GH_TOKEN")) + "|" + ",".join(sorted(a.get("inputs") or {})))
 PY
 # The step calls `python3`: put the chosen interpreter's OWN bin directory first (a symlink elsewhere would hide a
 # venv, whose pyvenv.cfg Python finds beside the path it was invoked from).
@@ -52,6 +53,10 @@ else bad "P2 planted yaml.py (PYTHONPATH)" "marker=$(cat "$tmp/marker" 2>/dev/nu
 want="failure() && inputs.issue-on-failure == 'true' && github.event_name == 'schedule'"
 [ "$(cat "$tmp/issue_if")" = "$want" ] && ok "I1 the tracking issue opens on a failed scheduled run only: if: $want" \
   || bad "I1 issue step's if" "got: $(cat "$tmp/issue_if")"
+# INFRA on #17: a token input was the only path to a broader token than issues: write.
+[ "$(cat "$tmp/issue_token")" = '${{ github.token }}|issue-on-failure,path,resolve' ] \
+  && ok "I2 the issue step uses the job's own GITHUB_TOKEN; the action takes no token input" \
+  || bad "I2 the issue step's token" "got: $(cat "$tmp/issue_token") (GH_TOKEN|inputs)"
 
 printf '\npins-action: %s passed, %s failed\n' "$pass" "$fail"
 [ -n "$MUT" ] || { [ "$fail" -eq 0 ]; exit; }
@@ -67,6 +72,7 @@ mutate() { # <name> <perl -0 program>
 mutate "A1 the PyYAML probe runs without -I"    's/python3 -I -c .import yaml./python3 -c \x27import yaml\x27/'
 mutate "A2 the check runs without -I"           's/python3 -I "\$CHECK"/python3 "\$CHECK"/'
 mutate "A3 the issue opens on any event"        "s/ && github\\.event_name == 'schedule'//"
+mutate "A4 a token input comes back"            's/  issue-on-failure:\n/  token:\n    default: \$\{\{ github.token \}\}\n  issue-on-failure:\n/; s/GH_TOKEN: \$\{\{ github\.token \}\}/GH_TOKEN: \$\{\{ inputs.token \}\}/'
 ran=$((killed + survived + defects))
 printf '\nmutants: ran %s, killed %s, survived %s, harness defects %s\n' "$ran" "$killed" "$survived" "$defects"
-[ "$ran" -eq 3 ] && [ "$survived" -eq 0 ] && [ "$defects" -eq 0 ]
+[ "$ran" -eq 4 ] && [ "$survived" -eq 0 ] && [ "$defects" -eq 0 ]
