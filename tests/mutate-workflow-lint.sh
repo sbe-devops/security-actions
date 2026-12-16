@@ -7,6 +7,9 @@ src="$here/../.github/actions/workflow-lint/lint.py"
 Z="${1:?}"; A="${2:?}"
 backup="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/lint.py.XXXXXX")"; cp "$src" "$backup"
 trap 'cp "$backup" "$src"; rm -f "$backup"' EXIT
+# The control: the unmutated gate must pass here first. Without it, a gate that fails for any other reason (a
+# missing tool, a broken interpreter) "kills" every mutant and the harness reports success on nothing.
+bash "$here/workflow-lint.sh" "$Z" "$A" >/dev/null 2>&1 || { echo "🔴 control: the unmutated gate fails, so no mutant can be judged"; exit 2; }
 survived=0
 mutant() {  # mutant <label> <python: old> <python: new>
   cp "$backup" "$src"

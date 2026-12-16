@@ -11,6 +11,9 @@ EXPECTED=7
 killed=0 survived=0 defects=0
 tmproot="$(mktemp -d "${TMPDIR:-/tmp}/skipmut.XXXXXX")"
 trap 'rm -rf "$tmproot"' EXIT
+# The control: the unmutated gate must pass here first. Without it, a gate that fails for any other reason (a
+# missing tool, a broken interpreter) "kills" every mutant and the harness reports success on nothing.
+bash "$here/skip-marker-check.sh" "$root/$D/check.py" "$root/$D/action.yml" >/dev/null 2>&1 || { echo "🔴 control: the unmutated gate fails, so no mutant can be judged"; exit 2; }
 
 mutate() {
   local name="$1" file="$2" prog="$3" work
