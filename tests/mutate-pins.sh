@@ -8,6 +8,9 @@ EXPECTED=18
 killed=0 survived=0 defects=0
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/pinsmut.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
+# The control: the unmutated gate must pass here first. Without it, a gate that fails for any other reason (a
+# missing tool, a broken interpreter) "kills" every mutant and the harness reports success on nothing.
+bash "$here/pins.sh" "$here/../.github/actions/pins/pins.py" >/dev/null 2>&1 || { echo "🔴 control: the unmutated gate fails, so no mutant can be judged"; exit 2; }
 
 mutate() { # mutate <name> <perl -0 program>
   local m="$tmp/pins.py"

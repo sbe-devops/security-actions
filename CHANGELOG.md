@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Tests: the three mutation harnesses no longer pass on nothing** (PROOF on #19). `mutate-workflow-lint.sh`, `mutate-pins.sh` and `mutate-skip-marker-check.sh` had no control run, so a gate that failed for any other reason (a missing zizmor, a broken `python3`) "killed" every mutant, and the harness exited 0. Each now runs its unmutated gate first and exits 2 if that fails. Measured both ways: with the tool broken, the old harnesses report 17/17, 18/18 and 7/7 killed with rc 0; the new ones exit 2 at the control. Healthy, they still pass.
+
+## [0.9.0] - 2026-12-16
+
 ### Removed
 
 - **`pins`: the `token` input** (INFRA on #17). It was the only way to hand the issue step a broader token than `issues: write`. The step now uses the job's own `GITHUB_TOKEN`, scoped by the caller's `permissions:` block. A caller that still passes `token:` gets GitHub's "unexpected input" warning, and the value is ignored. Test I2, mutant A4.
